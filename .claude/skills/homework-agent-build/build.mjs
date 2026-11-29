@@ -114,12 +114,22 @@ for (const T of TESTS) {
     const id = ids[i]
     if (it.lib) {
       const r = await addLibraryProblemToVersion(admin, {
-        testVersionId: version.id, libraryProblemId: id, taskNumber: n, maxScore: 1, organizationId: T.organizationId,
+        testVersionId: version.id, libraryProblemId: id, taskNumber: n, maxScore: it.max ?? 1, organizationId: T.organizationId,
       })
       if (!r.ok) throw new Error(`задание ${n} (${id}): ${r.error}`)
+      // условие переписано начисто (формулы-картинки Решу ОГЭ → KaTeX, другой
+      // вопрос): формулы старого условия ('inline') больше не нужны, рисунки — остаются
+      if (it.md) {
+        must(await admin.from('task_media').delete().eq('task_id', r.taskId).eq('placement', 'inline'), `формулы условия ${n}`)
+        const left = must(await admin.from('task_media').select('id').eq('task_id', r.taskId).neq('placement', 'solution'), `рисунки ${n}`)
+        must(await admin.from('test_tasks').update({
+          prompt_html: it.md, prompt_text: plain(it.md), has_images: left.length > 0,
+        }).eq('id', r.taskId), `условие задания ${n}`)
+      }
       if (it.key) {
         must(await admin.from('test_tasks').update({
           task_type: it.task_type, grading_method: it.grading_method, answer_format_hint: it.hint, options: [],
+          ...(it.parts ? { answer_parts: it.parts } : {}),
         }).eq('id', r.taskId), `правка задания ${n}`)
         must(await admin.from('task_answer_keys').delete().eq('task_id', r.taskId), `старый ключ ${n}`)
         must(await admin.from('task_answer_keys').insert({
