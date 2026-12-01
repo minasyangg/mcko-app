@@ -120,8 +120,8 @@ export function TestPlayer({
   )
 
   // Признаки списывания (118) копятся молча. В ДЗ перед сдачей ученик видит
-  // задания со скопированным ответом (без причин): они засчитываются только с
-  // фото решения (lib/grading/finalize.ts), поэтому в них появляется загрузка фото
+  // задания со скопированным ответом (без причин) и рекомендацию показать ход
+  // решения — поэтому в них появляется загрузка фото. На баллы это не влияет
   const { flushSignals } = useIntegritySignals(attemptId, tasks[currentIdx]?.id ?? null)
   const [copiedTaskIds, setCopiedTaskIds] = useState<Set<string>>(new Set())
 

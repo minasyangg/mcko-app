@@ -1,7 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { checkAnswer } from '@/lib/grading/checker'
 import { formatAnswerJson } from '@/lib/grading/format-answer-display'
-import { isCopiedAnswer, type TaskSignals } from '@/lib/attempts/integrity'
 import type { ClosedReason } from '@/lib/assignments/completion'
 
 export type AdminClient = ReturnType<typeof createAdminClient>
@@ -100,7 +99,7 @@ export async function finalizeAttempt(
 
   const { data: assignment } = await admin
     .from('assignments')
-    .select('id, kind, test_version_id, max_attempts, extra_attempts, ends_at, test_versions!test_version_id(tests!test_id(scoring_rule_id))')
+    .select('id, test_version_id, max_attempts, extra_attempts, ends_at, test_versions!test_version_id(tests!test_id(scoring_rule_id))')
     .eq('id', attempt.assignment_id)
     .single()
   if (!assignment) return null
@@ -117,10 +116,7 @@ export async function finalizeAttempt(
 
   const taskIds = tasks.map(t => t.id)
 
-  // ДЗ: скопированный ответ (вставлен из буфера, а не набран — см.
-  // lib/attempts/integrity.ts) засчитывается только с фото решения
-  const isHomework = assignment.kind === 'homework'
-  const [{ data: answerKeys }, { data: savedAnswers }, { data: criteriaItems }, { data: pasted }, { data: photos }] = await Promise.all([
+  const [{ data: answerKeys }, { data: savedAnswers }, { data: criteriaItems }] = await Promise.all([
     admin.from('task_answer_keys')
       .select('task_id, correct_answer, grading_method, grading_config, partial_score_rules')
       .in('task_id', taskIds),
@@ -130,15 +126,7 @@ export async function finalizeAttempt(
     scoringRuleId
       ? admin.from('scoring_rule_items').select('task_number, note').eq('rule_id', scoringRuleId)
       : Promise.resolve({ data: [] as { task_number: number; note: string | null }[] }),
-    isHomework
-      ? admin.from('attempt_task_signals').select('task_id, paste_count').eq('attempt_id', attemptId).gt('paste_count', 0).limit(500)
-      : Promise.resolve({ data: [] as { task_id: string; paste_count: number }[] }),
-    isHomework
-      ? admin.from('attempt_answer_media').select('task_id').eq('attempt_id', attemptId).limit(1000)
-      : Promise.resolve({ data: [] as { task_id: string | null }[] }),
   ])
-  const copiedTaskIds = new Set((pasted ?? []).filter(s => isCopiedAnswer(s as TaskSignals)).map(s => s.task_id))
-  const photoTaskIds = new Set((photos ?? []).map(p => p.task_id))
 
   const answerKeyMap = new Map((answerKeys ?? []).map(k => [k.task_id, k]))
   const savedAnswerMap = new Map((savedAnswers ?? []).map(a => [a.task_id, a]))
@@ -182,18 +170,6 @@ export async function finalizeAttempt(
 
     const isManual = effectiveMethod === 'manual'
     const isTextTask = ['short_text', 'manual_review', 'composite'].includes(task.task_type)
-
-    // Скопированный ответ автопроверка не засчитывает: с фото решения задание
-    // ждёт учителя (как ручное), без фото — 0 и не блокируется, чтобы его
-    // можно было решить самому в следующей попытке
-    if (!isManual && copiedTaskIds.has(task.id)) {
-      if (photoTaskIds.has(task.id)) {
-        allAutoChecked = false
-      } else {
-        updates.push({ taskId: task.id, is_correct: false, awarded_score: 0, auto_checked: true, maxScore })
-      }
-      continue
-    }
 
     if (isManual && isTextTask) {
       const correctVal = formatAnswerJson(answerKey.correct_answer)
