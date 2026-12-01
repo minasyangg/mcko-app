@@ -119,10 +119,11 @@ export function TestPlayer({
     () => new Set(Object.keys(initialAnswers))
   )
 
-  // Признаки списывания (118) копятся молча; в ДЗ перед сдачей ученик видит
-  // номера с признаками (без правильности ответов) и может вернуться к ним
+  // Признаки списывания (118) копятся молча. В ДЗ перед сдачей ученик видит
+  // задания со скопированным ответом (без причин): они засчитываются только с
+  // фото решения (lib/grading/finalize.ts), поэтому в них появляется загрузка фото
   const { flushSignals } = useIntegritySignals(attemptId, tasks[currentIdx]?.id ?? null)
-  const [integrityWarnings, setIntegrityWarnings] = useState<IntegrityWarning[]>([])
+  const [copiedTaskIds, setCopiedTaskIds] = useState<Set<string>>(new Set())
 
   function openSubmitDialog() {
     setShowSubmitDialog(true)
@@ -133,16 +134,15 @@ export function TestPlayer({
         await flushSignals()
         const res = await fetch(`/api/attempts/${attemptId}/signals`)
         if (!res.ok) return
-        const { tasks: flagged } = (await res.json()) as { tasks: Record<string, string[]> }
-        setIntegrityWarnings(tasks
-          .filter((t) => flagged[t.id] && isAnswered(answers[t.id]) && !lockedSet.has(t.id))
-          .map((t) => ({ taskId: t.id, taskNumber: t.task_number, reasons: flagged[t.id] })))
+        const { copied } = (await res.json()) as { copied: string[] }
+        setCopiedTaskIds(new Set(copied))
       } catch {
         // предупреждение необязательное — без него сдача работает как раньше
       }
     })()
   }
 
+  // переход к заданию из окна сдачи — чтобы приложить фото решения
   function goToFlaggedTask(taskId: string) {
     setShowSubmitDialog(false)
     const idx = tasks.findIndex((t) => t.id === taskId)
@@ -349,6 +349,10 @@ export function TestPlayer({
 
   const answeredCount = tasks.filter((t) => isAnswered(answers[t.id])).length
 
+  const integrityWarnings: IntegrityWarning[] = tasks
+    .filter((t) => copiedTaskIds.has(t.id) && !photoRequiredSet.has(t.id) && !lockedSet.has(t.id) && isAnswered(answers[t.id]))
+    .map((t) => ({ taskId: t.id, taskNumber: t.task_number, hasPhoto: (solutionPhotos[t.id]?.length ?? 0) > 0 }))
+
   const missingPhotoTaskNumbers = tasks
     .filter((t) =>
       photoRequiredSet.has(t.id) && !lockedSet.has(t.id) && (solutionPhotos[t.id]?.length ?? 0) === 0
@@ -466,7 +470,8 @@ export function TestPlayer({
                 isLocked={lockedSet.has(currentTask.id)}
                 priorFeedback={priorFeedback[currentTask.id]}
                 attemptId={attemptId}
-                photoRequired={photoRequiredSet.has(currentTask.id)}
+                photoRequired={photoRequiredSet.has(currentTask.id) || copiedTaskIds.has(currentTask.id)}
+                copiedAnswer={copiedTaskIds.has(currentTask.id) && !photoRequiredSet.has(currentTask.id)}
                 solutionPhotos={solutionPhotos[currentTask.id] ?? []}
                 onSolutionPhotosChange={(photos) =>
                   setSolutionPhotos((prev) => ({ ...prev, [currentTask.id]: photos }))

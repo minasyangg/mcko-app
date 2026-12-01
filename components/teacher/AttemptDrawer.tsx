@@ -363,12 +363,14 @@ export function AttemptDrawer({ attemptId, onClose, onGraded, readOnly = false }
           classTotals.set(r.attempt_id, (classTotals.get(r.attempt_id) ?? 0) + r.active_ms)
         }
         const signalsByTask = new Map((data.signals ?? []).map((s) => [s.task_id, s]))
+        const photoTaskIds = new Set((data.solutionMedia ?? []).map((m) => m.task_id))
         const flags: Record<string, IntegrityFlag> = {}
         for (const ans of sorted) {
           if (!ans.task_id) continue
           const flag = assessTask(signalsByTask.get(ans.task_id), {
             correct: ans.is_correct,
             classMedianMs: median(classByTask.get(ans.task_id) ?? []),
+            hasPhoto: photoTaskIds.has(ans.task_id),
           })
           if (flag) flags[ans.task_id] = flag
         }

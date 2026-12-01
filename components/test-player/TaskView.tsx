@@ -37,6 +37,8 @@ interface TaskViewProps {
   attemptId: string
   /** Проверяет учитель — просим фото решения (не блокирует сдачу) */
   photoRequired?: boolean
+  /** ДЗ: ответ вставлен, а не набран — засчитается только с фото решения */
+  copiedAnswer?: boolean
   solutionPhotos?: SolutionPhoto[]
   onSolutionPhotosChange?: (photos: SolutionPhoto[]) => void
 }
@@ -75,7 +77,7 @@ function toParts(raw: Json): AnswerPart[] {
 
 export function TaskView({
   task, answer, onChange, images = [], disabled, isLocked, priorFeedback,
-  attemptId, photoRequired = false, solutionPhotos = [], onSolutionPhotosChange,
+  attemptId, photoRequired = false, copiedAnswer = false, solutionPhotos = [], onSolutionPhotosChange,
 }: TaskViewProps) {
   const showPhotoUpload = photoRequired || SOLUTION_PHOTO_TASK_TYPES.has(task.task_type)
   const answerObj =
@@ -325,8 +327,9 @@ export function TaskView({
                     Нужно фото решения
                   </p>
                   <p className="text-xs text-amber-800 dark:text-amber-300">
-                    Это задание проверяет учитель. Решите его в тетради, сфотографируйте и
-                    прикрепите фото кнопкой ниже — без фото балл может быть снижен.
+                    {copiedAnswer
+                      ? 'Система зафиксировала, что ответ выполнен не самостоятельно. Задание засчитается только с фото решения из тетради — его проверит учитель. Без фото — 0 баллов.'
+                      : 'Это задание проверяет учитель. Решите его в тетради, сфотографируйте и прикрепите фото кнопкой ниже — без фото балл может быть снижен.'}
                   </p>
                 </div>
               </div>
