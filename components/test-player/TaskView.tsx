@@ -37,6 +37,8 @@ interface TaskViewProps {
   attemptId: string
   /** Проверяет учитель — просим фото решения (не блокирует сдачу) */
   photoRequired?: boolean
+  /** ДЗ: ответ вставлен, а не набран — рекомендуем показать ход решения (не обязательно) */
+  copiedAnswer?: boolean
   solutionPhotos?: SolutionPhoto[]
   onSolutionPhotosChange?: (photos: SolutionPhoto[]) => void
 }
@@ -75,7 +77,7 @@ function toParts(raw: Json): AnswerPart[] {
 
 export function TaskView({
   task, answer, onChange, images = [], disabled, isLocked, priorFeedback,
-  attemptId, photoRequired = false, solutionPhotos = [], onSolutionPhotosChange,
+  attemptId, photoRequired = false, copiedAnswer = false, solutionPhotos = [], onSolutionPhotosChange,
 }: TaskViewProps) {
   const showPhotoUpload = photoRequired || SOLUTION_PHOTO_TASK_TYPES.has(task.task_type)
   const answerObj =
@@ -322,11 +324,12 @@ export function TaskView({
                 <Camera className="h-5 w-5 text-amber-600 dark:text-amber-500 shrink-0 mt-0.5" />
                 <div className="space-y-0.5">
                   <p className="text-sm font-medium text-amber-900 dark:text-amber-200">
-                    Нужно фото решения
+                    {copiedAnswer ? 'Покажите ход решения' : 'Нужно фото решения'}
                   </p>
                   <p className="text-xs text-amber-800 dark:text-amber-300">
-                    Это задание проверяет учитель. Решите его в тетради, сфотографируйте и
-                    прикрепите фото кнопкой ниже — без фото балл может быть снижен.
+                    {copiedAnswer
+                      ? 'Ответ в этом задании вставлен, а не набран. Рекомендуем решить его самостоятельно. Если вставляете ответ — опишите подробнее ход решения, а не только итог, или прикрепите фото решения из тетради.'
+                      : 'Это задание проверяет учитель. Решите его в тетради, сфотографируйте и прикрепите фото кнопкой ниже — без фото балл может быть снижен.'}
                   </p>
                 </div>
               </div>

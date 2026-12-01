@@ -1,10 +1,13 @@
 // Признаки списывания (миграция 118): выводы по счётчикам поведения
 // ученика (attempt_task_signals), которые копит плеер теста. Модуль чистый —
-// считает окно проверки учителя (AttemptDrawer) при открытии попытки, поэтому
-// пороги ниже меняются без миграций и пересчитываются для старых попыток.
+// его используют окно проверки учителя (AttemptDrawer) и предупреждение
+// ученику перед сдачей ДЗ.
 //
-// Отметка — подсказка учителю, а не приговор: баллы она не трогает, ученику
-// не показывается.
+// Ответ, вставленный из буфера, а не набранный, считается скопированным
+// (готовый ответ из ИИ/интернета). Пока это рекомендация, а не правило:
+// ученику советуем показать ход решения или приложить фото, баллы не меняются.
+// Уходы на другие вкладки сами по себе нарушением не считаются: ученик может
+// разбираться в теме по другим источникам.
 
 export interface TaskSignals {
   task_id: string
@@ -32,9 +35,7 @@ const FAST_SHARE = 0.2
 const FAST_FLOOR_MS = 8_000
 /** Медиана класса считается, когда есть хотя бы столько попыток */
 const MEDIAN_MIN_SAMPLES = 3
-/** Уходы со вкладки на одном задании, с которых это подозрительно */
-const MANY_AWAYS = 3
-/** Вставленный целиком развёрнутый ответ — подозрителен, даже если ещё не проверен */
+/** Вставка такой длины — уже готовое развёрнутое решение, а не число */
 const LONG_PASTE_CHARS = 40
 
 export function formatDuration(ms: number): string {
@@ -53,46 +54,45 @@ export function median(values: number[]): number | null {
 }
 
 /**
- * Признаки по одному заданию. correct — ответ засчитан полностью (null —
- * ещё не проверен); classMedianMs — медиана активного времени класса на этом
- * задании (null — мало данных).
+ * Ответ скопирован: в поле ответа хотя бы раз вставляли из буфера (или
+ * перетаскивали текст). Любая вставка, а не только «без набора»: иначе
+ * правило обходится одной набранной буквой перед вставкой.
+ */
+export function isCopiedAnswer(s: TaskSignals | undefined): boolean {
+  return !!s && s.paste_count > 0
+}
+
+/**
+ * Метка для учителя по одному заданию. correct — ответ засчитан полностью
+ * (null — ещё не проверен); classMedianMs — медиана активного времени класса
+ * на этом задании (null — мало данных); hasPhoto — приложено фото решения.
  */
 export function assessTask(
   s: TaskSignals | undefined,
-  { correct, classMedianMs }: { correct: boolean | null; classMedianMs: number | null },
+  { correct, classMedianMs, hasPhoto }: { correct: boolean | null; classMedianMs: number | null; hasPhoto: boolean },
 ): IntegrityFlag | null {
   if (!s) return null
-  const likely: string[] = []
-  const suspect: string[] = []
 
-  if (s.away_paste_count > 0 && correct === true) {
-    likely.push('ушёл со вкладки и сразу после возвращения вставил верный ответ')
+  if (isCopiedAnswer(s)) {
+    const how = s.away_paste_count > 0
+      ? 'ушёл со вкладки и сразу после возвращения вставил ответ'
+      : s.pasted_chars >= LONG_PASTE_CHARS
+        ? `развёрнутый ответ вставлен целиком (${s.pasted_chars} симв.)`
+        : 'ответ вставлен из буфера, а не набран'
+    return {
+      level: 'likely',
+      reasons: [how, hasPhoto ? 'фото решения приложено' : 'фото решения нет'],
+    }
   }
-  if (s.blind_paste_count > 0 && correct === true && likely.length === 0) {
-    likely.push('верный ответ вставлен из буфера, без набора')
-  }
-  if (s.blind_paste_count > 0 && s.pasted_chars >= LONG_PASTE_CHARS && correct !== false && likely.length === 0) {
-    likely.push(`развёрнутый ответ вставлен целиком (${s.pasted_chars} симв.)`)
-  }
-  if (s.paste_count > 0 && likely.length === 0) {
-    suspect.push(`вставка из буфера ×${s.paste_count}`)
-  }
+
+  // Быстро — только подсказка учителю: списывать может весь класс, поэтому
+  // медиана — характеристика неточная, и на балл она не влияет
   if (
     correct === true && classMedianMs !== null && classMedianMs >= FAST_MIN_MEDIAN_MS &&
     s.active_ms < Math.max(FAST_FLOOR_MS, classMedianMs * FAST_SHARE)
   ) {
-    suspect.push(`верно за ${formatDuration(s.active_ms)} при медиане класса ${formatDuration(classMedianMs)}`)
+    return { level: 'suspect', reasons: [`верно за ${formatDuration(s.active_ms)} при медиане класса ${formatDuration(classMedianMs)}`] }
   }
-  if (s.away_count >= MANY_AWAYS) {
-    suspect.push(`уходил со вкладки ${s.away_count} раз (${formatDuration(s.away_ms)})`)
-  }
-
-  // несколько слабых признаков на верном ответе — уже не случайность
-  if (likely.length === 0 && suspect.length >= 2 && correct === true) {
-    return { level: 'likely', reasons: suspect }
-  }
-  if (likely.length > 0) return { level: 'likely', reasons: [...likely, ...suspect] }
-  if (suspect.length > 0) return { level: 'suspect', reasons: suspect }
   return null
 }
 

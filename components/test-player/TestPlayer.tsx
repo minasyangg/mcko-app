@@ -16,7 +16,7 @@ import { TaskView, type TaskPriorFeedback } from './TaskView'
 import type { SolutionPhoto } from './SolutionPhotoUpload'
 import { Timer } from './Timer'
 import { SaveStatus } from './SaveStatus'
-import { SubmitDialog } from './SubmitDialog'
+import { SubmitDialog, type IntegrityWarning } from './SubmitDialog'
 import type { TheoryBlock } from '@/lib/theory/types'
 import { TheoryCard } from '@/components/theory/TheoryCard'
 import { TheorySheetButton } from '@/components/theory/TheorySheetButton'
@@ -43,6 +43,8 @@ interface TestPlayerProps {
   backLabel: string
   /** Теория к уроку (модуль components/theory) — кнопка в шапке и карточка над первым заданием */
   theory?: TheoryBlock[]
+  /** ДЗ: перед сдачей предупредить о заданиях с признаками списывания */
+  integrityWarning?: boolean
 }
 
 const DEBOUNCE_MS = 3000
@@ -54,6 +56,29 @@ const HEARTBEAT_MS = 30_000
 // хранилища, поэтому дешевле всего прогреть их заранее.
 const PRELOAD_AHEAD = 2
 const PRELOAD_BEHIND = 1
+
+function isAnswered(ans: Json | undefined): boolean {
+  if (ans === undefined || ans === null) return false
+  if (typeof ans === 'object' && !Array.isArray(ans)) {
+    const obj = ans as Record<string, Json | undefined>
+    if ('selected' in obj) {
+      const sel = obj['selected']
+      if (Array.isArray(sel)) return sel.length > 0
+      return sel !== null && sel !== undefined && sel !== ''
+    }
+    if ('text' in obj) return typeof obj['text'] === 'string' && obj['text'].trim().length > 0
+    if ('value' in obj) return typeof obj['value'] === 'string' && obj['value'].trim().length > 0
+    if ('parts' in obj) {
+      const parts = obj['parts']
+      if (parts !== null && typeof parts === 'object' && !Array.isArray(parts)) {
+        return Object.values(parts as Record<string, Json | undefined>).some(
+          (v) => typeof v === 'string' && v.trim().length > 0
+        )
+      }
+    }
+  }
+  return false
+}
 
 export function TestPlayer({
   assignmentId,
@@ -73,6 +98,7 @@ export function TestPlayer({
   backHref,
   backLabel,
   theory = [],
+  integrityWarning = false,
 }: TestPlayerProps) {
   const lockedSet = new Set(lockedTaskIds)
   const photoRequiredSet = new Set(photoRequiredTaskIds)
@@ -93,8 +119,35 @@ export function TestPlayer({
     () => new Set(Object.keys(initialAnswers))
   )
 
-  // Признаки списывания (118) — копятся молча, ученику не показываются
+  // Признаки списывания (118) копятся молча. В ДЗ перед сдачей ученик видит
+  // задания со скопированным ответом (без причин) и рекомендацию показать ход
+  // решения — поэтому в них появляется загрузка фото. На баллы это не влияет
   const { flushSignals } = useIntegritySignals(attemptId, tasks[currentIdx]?.id ?? null)
+  const [copiedTaskIds, setCopiedTaskIds] = useState<Set<string>>(new Set())
+
+  function openSubmitDialog() {
+    setShowSubmitDialog(true)
+    if (!integrityWarning) return
+    // окно открывается сразу, предупреждение дорисуется, когда придёт ответ
+    void (async () => {
+      try {
+        await flushSignals()
+        const res = await fetch(`/api/attempts/${attemptId}/signals`)
+        if (!res.ok) return
+        const { copied } = (await res.json()) as { copied: string[] }
+        setCopiedTaskIds(new Set(copied))
+      } catch {
+        // предупреждение необязательное — без него сдача работает как раньше
+      }
+    })()
+  }
+
+  // переход к заданию из окна сдачи — чтобы приложить фото решения
+  function goToFlaggedTask(taskId: string) {
+    setShowSubmitDialog(false)
+    const idx = tasks.findIndex((t) => t.id === taskId)
+    if (idx >= 0) navigateTo(idx)
+  }
 
   // Track pending (unsaved) answer per task
   const pendingRef = useRef<Record<string, Json>>({})
@@ -294,29 +347,11 @@ export function TestPlayer({
     }
   }, [currentIdx, tasks, mediaMap, storageUrl])
 
-  const answeredCount = tasks.filter((t) => {
-    const ans = answers[t.id]
-    if (ans === undefined || ans === null) return false
-    if (typeof ans === 'object' && !Array.isArray(ans)) {
-      const obj = ans as Record<string, Json | undefined>
-      if ('selected' in obj) {
-        const sel = obj['selected']
-        if (Array.isArray(sel)) return sel.length > 0
-        return sel !== null && sel !== undefined && sel !== ''
-      }
-      if ('text' in obj) return typeof obj['text'] === 'string' && obj['text'].trim().length > 0
-      if ('value' in obj) return typeof obj['value'] === 'string' && obj['value'].trim().length > 0
-      if ('parts' in obj) {
-        const parts = obj['parts']
-        if (parts !== null && typeof parts === 'object' && !Array.isArray(parts)) {
-          return Object.values(parts as Record<string, Json | undefined>).some(
-            (v) => typeof v === 'string' && v.trim().length > 0
-          )
-        }
-      }
-    }
-    return false
-  }).length
+  const answeredCount = tasks.filter((t) => isAnswered(answers[t.id])).length
+
+  const integrityWarnings: IntegrityWarning[] = tasks
+    .filter((t) => copiedTaskIds.has(t.id) && !photoRequiredSet.has(t.id) && !lockedSet.has(t.id) && isAnswered(answers[t.id]))
+    .map((t) => ({ taskId: t.id, taskNumber: t.task_number, hasPhoto: (solutionPhotos[t.id]?.length ?? 0) > 0 }))
 
   const missingPhotoTaskNumbers = tasks
     .filter((t) =>
@@ -378,7 +413,7 @@ export function TestPlayer({
             <Button
               size="sm"
               variant="default"
-              onClick={() => setShowSubmitDialog(true)}
+              onClick={openSubmitDialog}
               disabled={isSubmitting}
             >
               <Send className="mr-1.5 h-3.5 w-3.5" />
@@ -435,7 +470,8 @@ export function TestPlayer({
                 isLocked={lockedSet.has(currentTask.id)}
                 priorFeedback={priorFeedback[currentTask.id]}
                 attemptId={attemptId}
-                photoRequired={photoRequiredSet.has(currentTask.id)}
+                photoRequired={photoRequiredSet.has(currentTask.id) || copiedTaskIds.has(currentTask.id)}
+                copiedAnswer={copiedTaskIds.has(currentTask.id) && !photoRequiredSet.has(currentTask.id)}
                 solutionPhotos={solutionPhotos[currentTask.id] ?? []}
                 onSolutionPhotosChange={(photos) =>
                   setSolutionPhotos((prev) => ({ ...prev, [currentTask.id]: photos }))
@@ -513,7 +549,7 @@ export function TestPlayer({
                 <Button
                   size="sm"
                   disabled={isSubmitting}
-                  onClick={() => setShowSubmitDialog(true)}
+                  onClick={openSubmitDialog}
                 >
                   <Send className="mr-1.5 h-3.5 w-3.5" />
                   Завершить
@@ -531,6 +567,8 @@ export function TestPlayer({
         answeredCount={answeredCount}
         totalCount={tasks.length}
         missingPhotoTaskNumbers={missingPhotoTaskNumbers}
+        integrityWarnings={integrityWarnings}
+        onGoToTask={goToFlaggedTask}
         isSubmitting={isSubmitting}
       />
     </div>

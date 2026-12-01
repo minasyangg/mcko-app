@@ -4,7 +4,8 @@
 //          PHOTO / PHOTO_TEXT / PHOTO_HINT — приписка о фото решения к ручным задачам.
 // items, по порядку номеров в тесте:
 //   { lib: '<id или первые 8 символов>', note } — задание из library_problems как есть;
-//     + task_type, grading_method, key, key_method, hint — если ключ/тип нужно заменить.
+//     + task_type, grading_method, key, key_method, hint (и parts для composite) — если ключ/тип нужно заменить;
+//     + md — условие, переписанное начисто (формулы-картинки старого условия удаляются); max — балл.
 //   { book: '<id или 8 символов>', max, md, key, solution: [строки markdown], note } —
 //     задача из книги с условием, переписанным начисто: ручная проверка, фото
 //     решения обязательно, решение кладётся в task_solutions.

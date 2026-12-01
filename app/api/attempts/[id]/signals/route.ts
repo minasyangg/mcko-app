@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getAuthUser } from '@/lib/supabase/auth-user'
 import { zUuid } from '@/lib/uuid'
+import { isCopiedAnswer, type TaskSignals } from '@/lib/attempts/integrity'
 
 // Приращения счётчиков поведения по заданиям попытки — признаки списывания
 // (миграция 118, клиент — components/test-player/useIntegritySignals.ts).
@@ -47,4 +48,37 @@ export async function POST(
   })
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ ok: true })
+}
+
+// Предупреждение ученику перед сдачей ДЗ: в каких заданиях ответ скопирован
+// (isCopiedAnswer) — к ним советуем показать ход решения. Только своя
+// незавершённая попытка; причины ученику не отдаём, только задания.
+export async function GET(
+  _request: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { id: attemptId } = await params
+  if (!zUuid().safeParse(attemptId).success) return NextResponse.json({ error: 'Invalid id' }, { status: 400 })
+  const supabase = await createClient()
+  const { data: { user } } = await getAuthUser(supabase)
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const admin = createAdminClient()
+  const { data: attempt } = await admin
+    .from('attempts')
+    .select('student_id, status')
+    .eq('id', attemptId)
+    .maybeSingle()
+  if (!attempt || attempt.student_id !== user.id) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  if (attempt.status !== 'in_progress') return NextResponse.json({ copied: [] })
+
+  const { data: own, error } = await admin
+    .from('attempt_task_signals')
+    .select('task_id, paste_count')
+    .eq('attempt_id', attemptId)
+    .gt('paste_count', 0)
+    .limit(200)
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  const copied = (own ?? []).filter((s) => isCopiedAnswer(s as TaskSignals)).map((s) => s.task_id)
+  return NextResponse.json({ copied })
 }

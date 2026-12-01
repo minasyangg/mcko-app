@@ -23,6 +23,31 @@ const MAX_PHOTOS = 2
 // на школьном 3G загрузка 20 МБ занимает минуты, и узнать об отказе в конце —
 // худшее, что может случиться посреди контрольной.
 const MAX_FILE_BYTES = 20 * 1024 * 1024
+// Vercel не пропускает тело запроса больше 4,5 МБ (отвечает 413 ещё до
+// функции), а снимок с телефона весит 5–10 МБ. Поэтому крупное фото
+// уменьшаем в браузере: 2400 px по длинной стороне хватает, чтобы читать
+// почерк на листе А4, и файл выходит около мегабайта.
+const UPLOAD_LIMIT_BYTES = 4 * 1024 * 1024
+const MAX_SIDE_PX = 2400
+
+async function shrinkPhoto(file: File): Promise<Blob> {
+  if (file.size <= UPLOAD_LIMIT_BYTES) return file
+  try {
+    // imageOrientation: снимок с телефона не ляжет набок (EXIF-поворот)
+    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
+    const scale = Math.min(1, MAX_SIDE_PX / Math.max(bitmap.width, bitmap.height))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(bitmap.width * scale)
+    canvas.height = Math.round(bitmap.height * scale)
+    canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    bitmap.close()
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85))
+    return blob ?? file
+  } catch {
+    // старый браузер без createImageBitmap — отправим как есть, сервер скажет
+    return file
+  }
+}
 
 interface Props {
   attemptId: string
@@ -70,15 +95,22 @@ export function SolutionPhotoUpload({ attemptId, taskId, endpoint, maxPhotos = M
     setUploading(true)
     setError(null)
     try {
+      const upload = await shrinkPhoto(file)
+      if (upload.size > UPLOAD_LIMIT_BYTES) {
+        setError('Фото слишком большое для загрузки. Снимите лист ещё раз или выберите фото меньшего размера.')
+        return
+      }
       const formData = new FormData()
-      formData.append('file', file)
+      formData.append('file', upload, upload === file ? file.name : 'photo.jpg')
       const res = await fetch(url, {
         method: 'POST',
         body: formData,
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        setError(data.error ?? 'Не удалось загрузить фото')
+        setError(res.status === 413
+          ? 'Фото слишком большое для загрузки. Снимите лист ещё раз или выберите фото меньшего размера.'
+          : data.error ?? 'Не удалось загрузить фото')
         return
       }
       onChange(
