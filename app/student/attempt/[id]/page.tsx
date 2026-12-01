@@ -47,6 +47,7 @@ export default async function AttemptPage({ params }: PageProps) {
       preserve_answers,
       roadmap_topic_id,
       mode,
+      kind,
       test_versions!test_version_id (
         id,
         time_limit_sec,
@@ -443,6 +444,7 @@ export default async function AttemptPage({ params }: PageProps) {
       backHref={listHref}
       backLabel={backLabel}
       theory={theory}
+      integrityWarning={assignment.kind === 'homework'}
     />
   )
 }

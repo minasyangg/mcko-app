@@ -10,7 +10,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Loader2 } from 'lucide-react'
+import { Loader2, ShieldAlert } from 'lucide-react'
+
+export interface IntegrityWarning {
+  taskId: string
+  taskNumber: number
+  reasons: string[]
+}
 
 interface SubmitDialogProps {
   open: boolean
@@ -20,6 +26,9 @@ interface SubmitDialogProps {
   totalCount: number
   /** Задания с ручной проверкой, к которым не приложено фото решения */
   missingPhotoTaskNumbers?: number[]
+  /** Задания ДЗ с признаками списывания (lib/attempts/integrity.ts → assessTaskForStudent) */
+  integrityWarnings?: IntegrityWarning[]
+  onGoToTask?: (taskId: string) => void
   isSubmitting: boolean
 }
 
@@ -30,6 +39,8 @@ export function SubmitDialog({
   answeredCount,
   totalCount,
   missingPhotoTaskNumbers = [],
+  integrityWarnings = [],
+  onGoToTask,
   isSubmitting,
 }: SubmitDialogProps) {
   const unanswered = totalCount - answeredCount
@@ -66,6 +77,33 @@ export function SubmitDialog({
             )}
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {integrityWarnings.length > 0 && (
+          <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm dark:border-amber-800 dark:bg-amber-950/40">
+            <p className="flex items-center gap-1.5 font-medium text-amber-900 dark:text-amber-300">
+              <ShieldAlert className="h-4 w-4 shrink-0" />
+              Похоже, не все ответы решены самостоятельно
+            </p>
+            <p className="mt-1 text-amber-900/90 dark:text-amber-200/90">
+              Учитель видит это при проверке, а списанный ответ ничего не даёт для подготовки.
+              На эти задания обычно уходит больше времени — вернитесь и попробуйте разобраться сами.
+            </p>
+            <ul className="mt-2 space-y-1">
+              {integrityWarnings.map((w) => (
+                <li key={w.taskId} className="flex items-start gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onGoToTask?.(w.taskId)}
+                    disabled={isSubmitting}
+                    className="shrink-0 rounded border border-amber-400 bg-background px-1.5 py-0.5 text-xs font-medium hover:bg-amber-100 dark:border-amber-700 dark:hover:bg-amber-900/50"
+                  >
+                    № {w.taskNumber}
+                  </button>
+                  <span className="text-xs text-amber-900/90 dark:text-amber-200/90">{w.reasons.join('; ')}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel onClick={onClose} disabled={isSubmitting}>
             Отмена

@@ -3,8 +3,9 @@
 // считает окно проверки учителя (AttemptDrawer) при открытии попытки, поэтому
 // пороги ниже меняются без миграций и пересчитываются для старых попыток.
 //
-// Отметка — подсказка учителю, а не приговор: баллы она не трогает, ученику
-// не показывается.
+// Отметка — подсказка учителю, а не приговор: баллы она не трогает. Ученик
+// видит только предупреждение перед сдачей ДЗ (assessTaskForStudent) — без
+// правильности ответов и без итоговой метки.
 
 export interface TaskSignals {
   task_id: string
@@ -94,6 +95,31 @@ export function assessTask(
   if (likely.length > 0) return { level: 'likely', reasons: [...likely, ...suspect] }
   if (suspect.length > 0) return { level: 'suspect', reasons: suspect }
   return null
+}
+
+/**
+ * Предупреждение самому ученику перед сдачей ДЗ: те же признаки, но без
+ * опоры на правильность — иначе окно подсказывало бы, какой ответ верный.
+ * Только задания, на которые ученик ответил.
+ */
+export function assessTaskForStudent(
+  s: TaskSignals | undefined,
+  classMedianMs: number | null,
+): string[] {
+  if (!s) return []
+  const reasons: string[] = []
+  if (s.away_paste_count > 0) {
+    reasons.push('ответ вставлен сразу после возвращения с другой вкладки')
+  } else if (s.blind_paste_count > 0) {
+    reasons.push('ответ вставлен из буфера, а не набран')
+  }
+  if (
+    classMedianMs !== null && classMedianMs >= FAST_MIN_MEDIAN_MS &&
+    s.active_ms < Math.max(FAST_FLOOR_MS, classMedianMs * FAST_SHARE)
+  ) {
+    reasons.push(`на задание ушло ${formatDuration(s.active_ms)}, обычно на него тратят около ${formatDuration(classMedianMs)}`)
+  }
+  return reasons
 }
 
 export interface AttemptIntegritySummary {
