@@ -11,6 +11,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { ArrowLeft, Loader2, ChevronDown, ChevronRight, ShieldAlert } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { formatDuration } from '@/lib/attempts/integrity'
+import { TestPreviewModalById } from '@/components/teacher/TestPreviewModalById'
 import type { RoadmapStats, StudentStatRow } from '@/lib/roadmaps/stats'
 
 const PRESETS: { label: string; days: number }[] = [
@@ -29,6 +30,15 @@ function isoDaysAgo(days: number): string {
 function formatDate(iso: string): string {
   const [y, m, d] = iso.split('-')
   return `${d}.${m}.${y}`
+}
+
+/** «1 работа», «3 работы», «7 работ» — без сокращений, иначе подпись читается как загадка */
+function submittedLabel(n: number): string {
+  const mod10 = n % 10
+  const mod100 = n % 100
+  if (mod10 === 1 && mod100 !== 11) return `${n} работа`
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} работы`
+  return `${n} работ`
 }
 
 /** Цвет процента: ниже 40 — красный, до 70 — янтарный, выше — зелёный */
@@ -65,6 +75,8 @@ export function RoadmapStatsClient({ stats, subject }: { stats: RoadmapStats; su
   const [pending, setPending] = useState(false)
   const [openStudent, setOpenStudent] = useState<string | null>(null)
   const [tab, setTab] = useState<'students' | 'assignments' | 'tasks'>('students')
+  // предпросмотр задания целиком — тот же TestPreviewModal, что в программе
+  const [preview, setPreview] = useState<{ testId: string; taskNumber: number } | null>(null)
 
   function apply(nextFrom: string, nextTo: string) {
     setPending(true)
@@ -159,7 +171,10 @@ export function RoadmapStatsClient({ stats, subject }: { stats: RoadmapStats; su
           {stats.weeks.length > 1 && (
             <Card>
               <CardContent className="p-3 sm:p-4">
-                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">По неделям</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">По неделям</p>
+                <p className="text-[11px] text-muted-foreground mb-3">
+                  Столбик — средний результат за неделю, под ним — сколько работ сдали за эту неделю.
+                </p>
                 <div className="flex items-end gap-2 overflow-x-auto pb-1">
                   {stats.weeks.map(w => (
                     <div key={w.week} className="flex flex-col items-center gap-1 min-w-[52px]">
@@ -172,7 +187,7 @@ export function RoadmapStatsClient({ stats, subject }: { stats: RoadmapStats; su
                         title={`${w.submitted} работ, средний ${w.avg_pct ?? '—'} %`}
                       />
                       <span className="text-[10px] text-muted-foreground whitespace-nowrap">{formatDate(w.week).slice(0, 5)}</span>
-                      <span className="text-[10px] text-muted-foreground">{w.submitted} раб.</span>
+                      <span className="text-[10px] text-muted-foreground whitespace-nowrap">{submittedLabel(w.submitted)}</span>
                     </div>
                   ))}
                 </div>
@@ -224,7 +239,9 @@ export function RoadmapStatsClient({ stats, subject }: { stats: RoadmapStats; su
                     <th className="text-right font-medium py-2 px-2">Сдали</th>
                     <th className="text-right font-medium py-2 px-2">Средний</th>
                     <th className="text-right font-medium py-2 px-2">После срока</th>
-                    <th className="text-right font-medium py-2 pl-2">Время (медиана)</th>
+                    <th className="text-right font-medium py-2 pl-2" title="Медианное активное время решения. Собирается только по работам, начатым после 27.11.2026">
+                      Время (медиана)
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -247,12 +264,18 @@ export function RoadmapStatsClient({ stats, subject }: { stats: RoadmapStats; su
                       <td className="py-2 px-2 text-right"><Pct value={a.avg_pct} /></td>
                       <td className="py-2 px-2 text-right tabular-nums">{a.late || '—'}</td>
                       <td className="py-2 pl-2 text-right tabular-nums text-muted-foreground">
-                        {a.median_active_ms === null ? '—' : formatDuration(a.median_active_ms)}
+                        {a.median_active_ms === null
+                          ? <span title="Нет данных: работу сдали до того, как сайт начал замерять время">—</span>
+                          : formatDuration(a.median_active_ms)}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              <p className="text-[11px] text-muted-foreground mt-2">
+                Прочерк в колонке времени — не ноль, а отсутствие данных: активное время сайт замеряет
+                только у работ, начатых после 27.11.2026.
+              </p>
             </div>
           )}
 
@@ -265,9 +288,17 @@ export function RoadmapStatsClient({ stats, subject }: { stats: RoadmapStats; su
               <div className="space-y-1.5">
                 <p className="text-xs text-muted-foreground">
                   Задания работ программы, где чаще всего ошибались. Подходят как план разбора на уроке.
+                  Нажмите на задание, чтобы открыть его целиком.
                 </p>
                 {stats.hardest_tasks.map(t => (
-                  <div key={t.task_id} className="rounded border px-3 py-2">
+                  <button
+                    key={t.task_id}
+                    type="button"
+                    disabled={!t.test_id}
+                    onClick={() => t.test_id && setPreview({ testId: t.test_id, taskNumber: t.task_number })}
+                    className="w-full text-left rounded border px-3 py-2 enabled:hover:bg-muted/50 transition-colors disabled:cursor-default"
+                    title={t.test_id ? 'Открыть задание целиком' : undefined}
+                  >
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <p className="text-xs text-muted-foreground">{t.assignment_title} · № {t.task_number}</p>
@@ -284,13 +315,19 @@ export function RoadmapStatsClient({ stats, subject }: { stats: RoadmapStats; su
                         style={{ width: `${t.correct_pct}%` }}
                       />
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             )
           )}
         </>
       )}
+
+      <TestPreviewModalById
+        testId={preview?.testId ?? null}
+        initialTaskNumber={preview?.taskNumber}
+        onClose={() => setPreview(null)}
+      />
     </div>
   )
 }

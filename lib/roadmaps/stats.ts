@@ -70,6 +70,8 @@ export interface AssignmentStatRow {
 export interface TaskStatRow {
   task_id: string
   assignment_title: string
+  /** Тест, которому принадлежит задание — чтобы открыть его в предпросмотре */
+  test_id: string | null
   task_number: number
   prompt: string
   max_score: number
@@ -202,7 +204,7 @@ export async function getRoadmapStats(
     .from('assignments')
     .select(`
       id, roadmap_topic_id, kind, ends_at, mode, test_version_id,
-      test_versions!test_version_id ( tests!test_id ( title, kind ) )
+      test_versions!test_version_id ( tests!test_id ( id, title, kind ) )
     `)
     .in('roadmap_topic_id', topicIds)
   const assignments = assignmentRows ?? []
@@ -291,8 +293,12 @@ export async function getRoadmapStats(
   }
 
   // ── Разбор по заданиям тестов: где группа чаще всего ошибается ──────────
-  type TaskAgg = { title: string; number: number; prompt: string; max: number; answered: number; correct: number }
+  type TaskAgg = { title: string; testId: string | null; number: number; prompt: string; max: number; answered: number; correct: number }
   const taskAgg = new Map<string, TaskAgg>()
+  const testOfAssignment = new Map(assignments.map(a => [
+    a.id,
+    (a.test_versions as unknown as { tests: { id: string; title: string } | null } | null)?.tests ?? null,
+  ]))
   const titleByAssignment = new Map(assignments.map(a => [
     a.id,
     (a.test_versions as unknown as { tests: { title: string } | null } | null)?.tests?.title ?? 'Работа',
@@ -305,6 +311,7 @@ export async function getRoadmapStats(
     if (!task || !owner) continue
     const agg = taskAgg.get(row.task_id) ?? {
       title: titleByAssignment.get(owner.assignment_id) ?? 'Работа',
+      testId: testOfAssignment.get(owner.assignment_id)?.id ?? null,
       number: task.task_number,
       prompt: (task.prompt_text ?? '').replace(/­/g, '').replace(/\s+/g, ' ').trim().slice(0, 120),
       max: task.max_score ?? 1,
@@ -319,7 +326,7 @@ export async function getRoadmapStats(
     // группе треть — это и есть двое), и хотя бы одна ошибка
     .filter(([, a]) => a.answered >= 2 && a.correct < a.answered)
     .map(([task_id, a]) => ({
-      task_id, assignment_title: a.title, task_number: a.number, prompt: a.prompt,
+      task_id, assignment_title: a.title, test_id: a.testId, task_number: a.number, prompt: a.prompt,
       max_score: a.max, answered: a.answered,
       correct_pct: Math.round((a.correct / a.answered) * 100),
     }))

@@ -17,6 +17,8 @@ interface Props {
   onClose: () => void
   testTitle: string
   tasks: TestTask[]
+  /** Открыть сразу на задании с этим номером, а не на первом */
+  initialTaskNumber?: number
 }
 
 const taskTypeLabel: Record<string, string> = {
@@ -30,12 +32,25 @@ const taskTypeLabel: Record<string, string> = {
   manual_review: 'Развёрнутый',
 }
 
-export function TestPreviewModal({ open, onClose, testTitle, tasks }: Props) {
+export function TestPreviewModal({ open, onClose, testTitle, tasks, initialTaskNumber }: Props) {
   const sorted = [...tasks].sort((a, b) => a.task_number - b.task_number)
   const [idx, setIdx] = useState(0)
 
   // Reset to first task when modal opens
   useEffect(() => { if (open) setIdx(0) }, [open])
+
+  // Открыть сразу на нужном задании. Состав у TestPreviewModalById приходит
+  // уже ПОСЛЕ открытия окна, поэтому не эффектом, а прямо при рендере: пока
+  // искомого номера в списке нет, показываем первое задание.
+  const requestedIdx = initialTaskNumber != null
+    ? sorted.findIndex(t => t.task_number === initialTaskNumber)
+    : -1
+  const [jumpedFor, setJumpedFor] = useState<number | null>(null)
+  if (open && requestedIdx >= 0 && jumpedFor !== initialTaskNumber) {
+    setJumpedFor(initialTaskNumber ?? null)
+    setIdx(requestedIdx)
+  }
+  if (!open && jumpedFor !== null) setJumpedFor(null)
 
   const task = sorted[idx]
   const total = sorted.length
