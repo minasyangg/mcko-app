@@ -570,21 +570,16 @@ export function RoadmapEditor({ roadmap, topics, tests, students, memberIds, gro
 
   return (
     <div className="max-w-3xl space-y-6">
-      {/* Телефон: кнопки «Написать / Редактировать / Удалить» — отдельной
-          строкой под названием; в одну строку с ним они не помещались и
-          уезжали за правый край экрана вместе с вёрсткой */}
-      <div className="flex items-start justify-between gap-3 max-md:flex-col max-md:items-stretch">
-        <div className="min-w-0 space-y-1">
-          <Button asChild variant="ghost" size="sm" className="h-7 -ml-2 px-2 text-muted-foreground max-md:h-9">
+      {/* Кнопки — всегда отдельной строкой над названием. Рядом с заголовком
+          они не помещаются: контейнер шапки 768px, вчетвером они съедают ~500px
+          и оставляют названию ~270px, из-за чего длинные («Броско 9-ОГЭ-М»)
+          ломались на две строки, а на телефоне уезжали за правый край. */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2 max-md:flex-wrap">
+          <Button asChild variant="ghost" size="sm" className="h-7 -ml-2 shrink-0 px-2 text-muted-foreground max-md:h-9">
             <Link href="/teacher/roadmaps"><ArrowLeft className="h-3.5 w-3.5 mr-1" /> Все программы</Link>
           </Button>
-          <div className="flex items-center gap-2 max-md:flex-wrap">
-            <h1 className="text-2xl font-semibold wrap-break-word max-md:text-xl">{roadmap.title}</h1>
-            {roadmap.subject && <Badge variant="secondary">{roadmap.subject}</Badge>}
-          </div>
-          {roadmap.description && <p className="text-sm text-muted-foreground">{roadmap.description}</p>}
-        </div>
-        <div className="flex items-center gap-2 max-md:flex-wrap max-md:[&>button]:h-9 max-md:[&>button]:flex-1">
+          <div className="flex items-center gap-2 max-md:w-full max-md:flex-wrap max-md:[&>button]:h-9 max-md:[&>button]:flex-1">
         {/* Статистика программы за период — отдельная страница: таблицы шире
             диалога, и ссылкой можно поделиться или распечатать */}
         <Button asChild variant="outline" size="sm" className="max-md:h-9 max-md:flex-1">
@@ -629,6 +624,16 @@ export function RoadmapEditor({ roadmap, topics, tests, students, memberIds, gro
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+          </div>
+        </div>
+
+        {/* Название занимает всю ширину — длинные не ломаются на две строки */}
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 max-md:flex-wrap">
+            <h1 className="text-2xl font-semibold wrap-break-word max-md:text-xl">{roadmap.title}</h1>
+            {roadmap.subject && <Badge variant="secondary" className="shrink-0">{roadmap.subject}</Badge>}
+          </div>
+          {roadmap.description && <p className="text-sm text-muted-foreground">{roadmap.description}</p>}
         </div>
       </div>
 
