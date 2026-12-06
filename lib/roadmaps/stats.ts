@@ -112,6 +112,25 @@ const pct = (score: number, max: number): number | null =>
   max > 0 ? Math.round((score / max) * 1000) / 10 : null
 
 /**
+ * Повтор одиночного запроса: связь до Supabase рвётся по таймауту, и без
+ * повтора базовая выборка (темы, участники, попытки) роняла бы всю страницу
+ * в «не найдено» вместо отчёта.
+ */
+async function withRetry<T>(run: () => PromiseLike<{ data: T | null }>, tries = 3): Promise<T | null> {
+  for (let attempt = 1; attempt <= tries; attempt++) {
+    try {
+      const { data, error } = await run() as { data: T | null; error?: { message: string } | null }
+      if (error) throw new Error(error.message)
+      return data
+    } catch {
+      if (attempt === tries) return null
+      await new Promise(r => setTimeout(r, 400 * attempt))
+    }
+  }
+  return null
+}
+
+/**
  * Выборка по списку id частями. Один `.in()` на сотни id — это длинный URL и
  * тяжёлый запрос, который на слабой сети обрывается по таймауту и уносит с
  * собой весь отчёт. Частями запрос дешевле, а сбой одной части теряет только
@@ -123,23 +142,37 @@ async function selectInChunks<T>(
   // PostgREST-билдер — thenable, а не Promise, поэтому тип именно такой
   run: (chunk: string[]) => PromiseLike<{ data: T[] | null }>,
 ): Promise<T[]> {
+  const chunks: string[][] = []
+  for (let i = 0; i < ids.length; i += chunkSize) chunks.push(ids.slice(i, i + chunkSize))
+
+  // Части идут параллельно: последовательно в большой группе набегали бы
+  // десятки запросов подряд и страница открывалась бы секундами. Параллелизм
+  // ограничен, чтобы не открывать разом сотню соединений к Supabase.
+  const CONCURRENCY = 4
+  // Общий бюджет на выборку: при обрывах связи каждая часть ждёт свой таймаут,
+  // и без этого ограничения страница висела бы минутами вместо того, чтобы
+  // показать отчёт по уже полученным данным.
+  const deadline = Date.now() + 20_000
   const out: T[] = []
-  for (let i = 0; i < ids.length; i += chunkSize) {
-    const chunk = ids.slice(i, i + chunkSize)
-    // Одиночный обрыв связи до Supabase — обычное дело, поэтому часть
-    // повторяется; после двух неудач она пропускается, и отчёт строится по
-    // тому, что получено, вместо того чтобы упасть целиком.
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      try {
-        const { data, error } = await run(chunk) as { data: T[] | null; error?: { message: string } | null }
-        if (error) throw new Error(error.message)
-        if (data) out.push(...data)
-        break
-      } catch {
-        if (attempt === 2) break
-        await new Promise(r => setTimeout(r, 400))
+  for (let i = 0; i < chunks.length; i += CONCURRENCY) {
+    if (Date.now() > deadline) break
+    const wave = await Promise.all(chunks.slice(i, i + CONCURRENCY).map(async chunk => {
+      // Одиночный обрыв связи до Supabase — обычное дело, поэтому часть
+      // повторяется; после двух неудач она пропускается, и отчёт строится по
+      // тому, что получено, вместо того чтобы упасть целиком.
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          const { data, error } = await run(chunk) as { data: T[] | null; error?: { message: string } | null }
+          if (error) throw new Error(error.message)
+          return data ?? []
+        } catch {
+          if (attempt === 2) return []
+          await new Promise(r => setTimeout(r, 400))
+        }
       }
-    }
+      return []
+    }))
+    for (const rows of wave) out.push(...rows)
   }
   return out
 }
@@ -167,23 +200,23 @@ export async function getRoadmapStats(
   roadmapId: string,
   period: StatsPeriod,
 ): Promise<RoadmapStats | null> {
-  const { data: roadmap } = await admin
+  const roadmap = await withRetry<{ id: string; title: string; group_id: string | null }>(() => admin
     .from('roadmaps')
     .select('id, title, group_id')
     .eq('id', roadmapId)
-    .single()
+    .single())
   if (!roadmap) return null
 
   const fromIso = `${period.from}T00:00:00.000Z`
   const toIso = `${period.to}T23:59:59.999Z`
 
-  const [{ data: topicsRaw }, { data: members }] = await Promise.all([
-    admin.from('roadmap_topics')
+  const [topicsRaw, members] = await Promise.all([
+    withRetry<RoadmapTopicRow[]>(() => admin.from('roadmap_topics')
       .select('id, roadmap_id, parent_id, title, sort_order, visible_to_students')
-      .eq('roadmap_id', roadmapId).order('sort_order'),
+      .eq('roadmap_id', roadmapId).order('sort_order').limit(1000)),
     roadmap.group_id
-      ? admin.from('group_members').select('user_id').eq('group_id', roadmap.group_id)
-      : Promise.resolve({ data: [] as { user_id: string }[] }),
+      ? withRetry<{ user_id: string }[]>(() => admin.from('group_members').select('user_id').eq('group_id', roadmap.group_id!).limit(1000))
+      : Promise.resolve([] as { user_id: string }[]),
   ])
   const topics = (topicsRaw ?? []) as RoadmapTopicRow[]
   const topicTitle = new Map(topics.map(t => [t.id, t.title]))
@@ -200,13 +233,18 @@ export async function getRoadmapStats(
   }
   if (topicIds.length === 0 || studentIds.length === 0) return empty
 
-  const { data: assignmentRows } = await admin
+  type AssignmentRow = {
+    id: string; roadmap_topic_id: string | null; kind: string | null
+    ends_at: string | null; mode: string; test_version_id: string
+    test_versions: { tests: { id: string; title: string; kind: string } | null } | null
+  }
+  const assignmentRows = await withRetry<AssignmentRow[]>(() => admin
     .from('assignments')
     .select(`
       id, roadmap_topic_id, kind, ends_at, mode, test_version_id,
       test_versions!test_version_id ( tests!test_id ( id, title, kind ) )
     `)
-    .in('roadmap_topic_id', topicIds)
+    .in('roadmap_topic_id', topicIds).limit(2000) as unknown as PromiseLike<{ data: AssignmentRow[] | null }>)
   const assignments = assignmentRows ?? []
   if (assignments.length === 0) return empty
 
@@ -215,18 +253,26 @@ export async function getRoadmapStats(
   // Попытки периода: только сдача попала в [from; to]. Очные работы (116)
   // сюда входят наравне с онлайновыми — у них submitted_at = полдень дня
   // проведения (lib/assignments/offline.ts).
-  const [{ data: attemptsRaw }, { data: profiles }, { data: absences }] = await Promise.all([
-    admin.from('attempts')
+  type AttemptRow = {
+    id: string; assignment_id: string; student_id: string; status: string
+    score: number | null; max_score: number | null
+    submitted_at: string | null; submitted_late: boolean | null
+  }
+  const [attemptsRaw, profiles, absences] = await Promise.all([
+    withRetry<AttemptRow[]>(() => admin.from('attempts')
       .select('id, assignment_id, student_id, status, score, max_score, submitted_at, submitted_late')
       .in('assignment_id', assignmentIds)
       .in('student_id', studentIds)
       .in('status', SUBMITTED)
       .gte('submitted_at', fromIso)
-      .lte('submitted_at', toIso),
-    admin.from('profiles').select('id, full_name').in('id', studentIds),
-    admin.from('assignment_absences')
+      .lte('submitted_at', toIso)
+      // предохранитель: выборка и так сужена программой и периодом
+      .limit(20000)),
+    withRetry<{ id: string; full_name: string }[]>(() =>
+      admin.from('profiles').select('id, full_name').in('id', studentIds).limit(1000)),
+    withRetry<{ assignment_id: string; student_id: string }[]>(() => admin.from('assignment_absences')
       .select('assignment_id, student_id')
-      .in('assignment_id', assignments.filter(a => a.mode === 'offline').map(a => a.id)),
+      .in('assignment_id', assignments.filter(a => a.mode === 'offline').map(a => a.id)).limit(20000)),
   ])
   const attempts = attemptsRaw ?? []
   const nameById = new Map((profiles ?? []).map(p => [p.id, p.full_name]))
@@ -239,10 +285,11 @@ export async function getRoadmapStats(
   for (const a of attempts) {
     const key = `${a.assignment_id}_${a.student_id}`
     const prev = bestByKey.get(key)
-    const better = !prev
-      || pct(a.score ?? 0, a.max_score ?? 0) !== null
-      && (pct(a.score ?? 0, a.max_score ?? 0) ?? 0) > (pct(prev.score ?? 0, prev.max_score ?? 0) ?? 0)
-    if (better) bestByKey.set(key, a)
+    // −1 для попытки без максимума: такая не вытеснит нормальную, но и
+    // единственной в своём ключе останется (её вытеснять нечем)
+    const score = pct(a.score ?? 0, a.max_score ?? 0) ?? -1
+    const prevScore = prev ? pct(prev.score ?? 0, prev.max_score ?? 0) ?? -1 : -1
+    if (!prev || score > prevScore) bestByKey.set(key, a)
     if (a.submitted_late) lateKeys.add(key)
   }
 

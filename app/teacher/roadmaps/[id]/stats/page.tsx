@@ -30,10 +30,23 @@ export default async function RoadmapStatsPage({
   const { data: { user } } = await getAuthUser(supabase)
   if (!user) redirect('/login')
 
-  // RLS: учитель видит свою программу, админ — программы своей организации
+  // Роль проверяем ЯВНО, не полагаясь на RLS: политика
+  // «roadmaps: student read member» пускает к строке программы и ученика,
+  // который в ней состоит, а ниже отчёт читается service-role клиентом в
+  // обход RLS — без этой проверки ученик увидел бы баллы всей группы.
+  const { data: profile } = await supabase
+    .from('profiles').select('role, organization_id').eq('id', user.id).single()
+  if (!profile || !['teacher', 'admin'].includes(profile.role)) notFound()
+
   const { data: roadmap } = await supabase
-    .from('roadmaps').select('id, title, subject').eq('id', id).single()
+    .from('roadmaps').select('id, title, subject, created_by, organization_id').eq('id', id).single()
   if (!roadmap) notFound()
+  // Учитель — только свою программу, админ — любую в своей организации
+  // (та же граница, что в authorizeRoadmap и /api/assignments/[id]/stats)
+  const allowed = profile.role === 'admin'
+    ? roadmap.organization_id === profile.organization_id
+    : roadmap.created_by === user.id
+  if (!allowed) notFound()
 
   const def = defaultPeriod()
   const period = {
