@@ -25,7 +25,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { SearchableSelect } from '@/components/shared/SearchableSelect'
 import {
   ArrowLeft, Plus, Trash2, Pencil, Check, ChevronRight, ChevronDown as ChevronDownIcon,
-  Users, Loader2, X, AlertTriangle, Search, GripVertical, Eye, EyeOff, Info,
+  Users, Loader2, X, AlertTriangle, Search, GripVertical, Eye, EyeOff, Info, ChartColumn,
   ArrowUp, ArrowDown, ArrowRight, ArrowUpDown, CornerDownRight,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -585,6 +585,13 @@ export function RoadmapEditor({ roadmap, topics, tests, students, memberIds, gro
           {roadmap.description && <p className="text-sm text-muted-foreground">{roadmap.description}</p>}
         </div>
         <div className="flex items-center gap-2 max-md:flex-wrap max-md:[&>button]:h-9 max-md:[&>button]:flex-1">
+        {/* Статистика программы за период — отдельная страница: таблицы шире
+            диалога, и ссылкой можно поделиться или распечатать */}
+        <Button asChild variant="outline" size="sm" className="max-md:h-9 max-md:flex-1">
+          <Link href={`/teacher/roadmaps/${roadmap.id}/stats`}>
+            <ChartColumn className="h-4 w-4 mr-1.5" />Статистика
+          </Link>
+        </Button>
         {roadmap.group_id && (
           <BroadcastDialog
             groupId={roadmap.group_id}

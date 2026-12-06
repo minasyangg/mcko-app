@@ -7,12 +7,14 @@ import type { TestTask } from '@/components/teacher/TestDetailClient'
 interface Props {
   testId: string | null
   onClose: () => void
+  /** Открыть сразу на этом задании (статистика программы: «трудные задания») */
+  initialTaskNumber?: number
 }
 
 // Обёртка над TestPreviewModal для мест без уже загруженных tasks (список
 // программы и т.п.) — сама тянет состав теста по testId через
 // /api/tests/[id]/preview.
-export function TestPreviewModalById({ testId, onClose }: Props) {
+export function TestPreviewModalById({ testId, onClose, initialTaskNumber }: Props) {
   const [loading, setLoading] = useState(false)
   const [data, setData] = useState<{ title: string; tasks: TestTask[] } | null>(null)
 
@@ -33,6 +35,7 @@ export function TestPreviewModalById({ testId, onClose }: Props) {
       onClose={onClose}
       testTitle={loading ? 'Загрузка…' : (data?.title ?? '')}
       tasks={data?.tasks ?? []}
+      initialTaskNumber={initialTaskNumber}
     />
   )
 }
